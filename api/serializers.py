@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from .seguridad import ReglaDeNegocio, mensaje_password_invalida
-from equipos.models import CategoriaEquipo, Equipo, Mantenimiento
+from equipos.models import CategoriaEquipo, ContadorInventario, Equipo, Mantenimiento
 from empleados.models import Departamento, Empleado
 from licencias.models import TipoLicencia, Licencia
 from asignaciones.models import Asignacion
@@ -26,6 +26,8 @@ class EquipoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Equipo
         fields = "__all__"
+        # La unicidad del número de inventario se revisa abajo (con mensaje en español y regla de administrador).
+        extra_kwargs = {"numero_inventario": {"validators": []}}
 
     @staticmethod
     def _vacio_a_none(valor):
@@ -38,7 +40,25 @@ class EquipoSerializer(serializers.ModelSerializer):
         return self._vacio_a_none(valor)
 
     def validate_numero_inventario(self, valor):
-        return self._vacio_a_none(valor)
+        valor = self._vacio_a_none(valor)
+        if valor is None:
+            return None   # al crear, el servidor asigna el siguiente ALX-TI-####
+        if ContadorInventario.PATRON.match(valor):
+            valor = valor.upper()
+        actual = self.instance.numero_inventario if self.instance else None
+        if valor == (actual or None):
+            return valor   # no lo está cambiando
+        peticion = self.context.get("request")
+        if peticion is not None and not peticion.user.is_staff:
+            raise serializers.ValidationError(
+                "Solo un administrador puede escribir un número de inventario a mano. Déjalo vacío y Fenrir asigna el siguiente."
+            )
+        repetido = Equipo.objects.filter(numero_inventario=valor)
+        if self.instance:
+            repetido = repetido.exclude(pk=self.instance.pk)
+        if repetido.exists():
+            raise serializers.ValidationError("Ya existe un equipo con ese número de inventario.")
+        return valor
 
     def validate_imei(self, valor):
         return self._vacio_a_none(valor)

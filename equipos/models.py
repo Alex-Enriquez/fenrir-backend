@@ -1,4 +1,6 @@
-from django.db import models
+import re
+
+from django.db import models, transaction
 
 
 class CategoriaEquipo(models.Model):
@@ -54,6 +56,21 @@ class Equipo(models.Model):
         identificador = self.numero_serie or self.imei or self.numero_inventario or "sin serie"
         return f"{self.marca} {self.modelo} ({identificador})"
 
+    def save(self, *args, **kwargs):
+        """Al CREAR un equipo, el servidor le da su número de inventario (si no trae uno escrito a mano).
+
+        Todo ocurre en una sola transacción con el contador bloqueado: dos altas simultáneas no pueden
+        recibir el mismo número, y si el guardado falla, el número no se gasta.
+        """
+        if self.pk is None:
+            with transaction.atomic():
+                if not self.numero_inventario:
+                    self.numero_inventario = ContadorInventario.reservar()
+                else:
+                    ContadorInventario.registrar_manual(self.numero_inventario)
+                return super().save(*args, **kwargs)
+        return super().save(*args, **kwargs)
+
 
 class Mantenimiento(models.Model):
     equipo = models.ForeignKey(Equipo, on_delete=models.CASCADE, related_name="mantenimientos")
@@ -65,3 +82,61 @@ class Mantenimiento(models.Model):
 
     def __str__(self):
         return f"Mantenimiento {self.equipo} - {self.fecha}"
+
+
+class ContadorInventario(models.Model):
+    """Contador del número de inventario (ALX-TI-0001, ALX-TI-0002...).
+
+    Solo sube. Un número de un equipo eliminado NO se vuelve a usar. Hay una sola fila (pk=1) y se bloquea
+    con SELECT ... FOR UPDATE mientras se reserva, así que es seguro con altas simultáneas.
+    """
+    PREFIJO = "ALX-TI-"
+    PATRON = re.compile(r"^ALX-TI-(\d+)$", re.IGNORECASE)
+
+    valor = models.PositiveIntegerField(default=0)
+
+    @classmethod
+    def formato(cls, n):
+        return f"{cls.PREFIJO}{n:04d}"
+
+    @classmethod
+    def _bloqueado(cls):
+        cls.objects.get_or_create(pk=1)
+        return cls.objects.select_for_update().get(pk=1)
+
+    @classmethod
+    def reservar(cls):
+        """Devuelve el siguiente número y avanza el contador. Debe llamarse dentro de transaction.atomic()."""
+        contador = cls._bloqueado()
+        n = contador.valor
+        while True:
+            n += 1
+            # por si ya existe a mano uno igual (equipos capturados antes de este sistema)
+            if not Equipo.objects.filter(numero_inventario=cls.formato(n)).exists():
+                break
+        contador.valor = n
+        contador.save(update_fields=["valor"])
+        return cls.formato(n)
+
+    @classmethod
+    def registrar_manual(cls, numero):
+        """Si alguien escribe a mano un ALX-TI-#### más alto que el contador, el contador lo alcanza
+        (así el automático nunca vuelve a esos números). Debe llamarse dentro de transaction.atomic()."""
+        coincide = cls.PATRON.match(numero or "")
+        if not coincide:
+            return
+        contador = cls._bloqueado()
+        n = int(coincide.group(1))
+        if n > contador.valor:
+            contador.valor = n
+            contador.save(update_fields=["valor"])
+
+    @classmethod
+    def vista_previa(cls):
+        """El número que recibiría el siguiente equipo, SIN reservarlo (solo para mostrarlo en el formulario)."""
+        contador = cls.objects.filter(pk=1).first()
+        n = contador.valor if contador else 0
+        while True:
+            n += 1
+            if not Equipo.objects.filter(numero_inventario=cls.formato(n)).exists():
+                return cls.formato(n)

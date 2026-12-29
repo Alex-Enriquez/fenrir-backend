@@ -1,5 +1,5 @@
 from rest_framework import viewsets
-from equipos.models import CategoriaEquipo, Equipo, Mantenimiento
+from equipos.models import CategoriaEquipo, Equipo, Mantenimiento, ContadorInventario
 from empleados.models import Departamento, Empleado
 from licencias.models import TipoLicencia, Licencia
 from asignaciones.models import Asignacion
@@ -47,6 +47,11 @@ class EquipoViewSet(BorradoProtegidoMixin, viewsets.ModelViewSet):
     serializer_class = EquipoSerializer
     verbo_borrado = "aparece en"
     sugerencia_borrado = "Elimina primero esas responsivas; si solo dejó de usarse, márcalo como «De baja»."
+
+    @action(detail=False, methods=["get"], url_path="siguiente-inventario")
+    def siguiente_inventario(self, request):
+        """Vista previa del número que recibirá el próximo equipo. No lo reserva: lo asigna el servidor al guardar."""
+        return Response({"numero": ContadorInventario.vista_previa()})
 
     @action(detail=False, methods=["get"])
     def exportar(self, request):
@@ -120,12 +125,17 @@ class EquipoViewSet(BorradoProtegidoMixin, viewsets.ModelViewSet):
                 if estado_final not in ESTADOS_VALIDOS:
                     estado_final = "disponible"
 
+                inventario_escrito = texto_celda(numero_inventario) or None
+                if inventario_escrito and not request.user.is_staff:
+                    errores.append(f"Fila {i}: solo un administrador puede importar con número de inventario; déjalo vacío para que Fenrir lo asigne.")
+                    continue
+
                 Equipo.objects.create(
                     categoria=categoria,
                     marca=str(marca).strip(),
                     modelo=str(modelo).strip(),
                     numero_serie=texto_celda(numero_serie) or None,
-                    numero_inventario=texto_celda(numero_inventario) or None,
+                    numero_inventario=inventario_escrito,
                     imei=texto_celda(imei) or None,
                     procesador=str(procesador).strip() if procesador else "",
                     memoria_ram=str(ram).strip() if ram else "",

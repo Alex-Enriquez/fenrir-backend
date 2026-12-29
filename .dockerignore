@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+venv/
+__pycache__/
+*.pyc
+respaldos/
+respaldos-fenrir/
+*.sql.gz
+staticfiles/
+deploy/web/

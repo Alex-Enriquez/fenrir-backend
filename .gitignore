@@ -16,3 +16,6 @@ empleados_import.csv
 respaldos/
 respaldos-fenrir/
 *.sql.gz
+
+# aplicacion web compilada en el servidor
+deploy/web/

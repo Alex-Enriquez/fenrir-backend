@@ -1,0 +1,69 @@
+# Fenrir en servidor: base de datos + respaldos + backend (gunicorn) + web (nginx con la app compilada).
+# Uso:  docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+# Normalmente se usa  deploy/desplegar.sh  que hace todo en orden.
+name: fenrir
+services:
+  db:
+    image: postgres:16
+    container_name: fenrir_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-inventario_ti}
+      POSTGRES_USER: ${DB_USER:-inventario_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    # Sin "ports": la base NO se abre a la red, solo la ve el backend.
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-inventario_user} -d ${DB_NAME:-inventario_ti}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backup:
+    image: postgres:16
+    container_name: fenrir_backup
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: ${DB_USER:-inventario_user}
+      PGDATABASE: ${DB_NAME:-inventario_ti}
+      PGPASSWORD: ${DB_PASSWORD}
+      TZ: ${TZ:-America/Mexico_City}
+    volumes:
+      - ./respaldo/respaldar.sh:/respaldar.sh:ro,z
+      - ${BACKUP_DIR:-../respaldos-fenrir}:/respaldos:z
+    entrypoint: ["/bin/bash", "/respaldar.sh"]
+
+  backend:
+    build: .
+    container_name: fenrir_backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DEBUG: "False"
+    expose:
+      - "8000"
+
+  web:
+    image: nginx:1.27-alpine
+    container_name: fenrir_web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro,z
+      - ./deploy/web:/usr/share/nginx/html:ro,z
+
+volumes:
+  postgres_data:

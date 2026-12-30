@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from empleados.models import Empleado
 from equipos.models import Equipo
@@ -65,3 +66,33 @@ class ResponsivaItem(models.Model):
 
     def __str__(self):
         return f"{self.equipo} x{self.cantidad}"
+
+
+class FirmaResponsiva(models.Model):
+    """Constancia de conformidad capturada en el sistema (firma dibujada). Se conserva aunque se anule, con quién y por qué."""
+    ROLES = [("entrega", "Quien entrega"), ("recibe", "Quien recibe")]
+
+    responsiva = models.ForeignKey(Responsiva, on_delete=models.CASCADE, related_name="firmas")
+    rol = models.CharField(max_length=10, choices=ROLES)
+    nombre_firmante = models.CharField(max_length=150)
+    imagen = models.TextField()                                   # PNG en base64; solo se entrega por la API autenticada y en el PDF
+    huella_documento = models.CharField(max_length=64)            # SHA-256 del contenido de la responsiva al momento de firmar
+    huella_firma = models.CharField(max_length=64)                # SHA-256 de la imagen de la firma
+    fecha_hora = models.DateTimeField(auto_now_add=True)
+    capturada_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    capturada_por_nombre = models.CharField(max_length=150, blank=True)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    dispositivo = models.CharField(max_length=255, blank=True)
+    anulada = models.BooleanField(default=False)
+    anulada_motivo = models.TextField(blank=True)
+    anulada_por_nombre = models.CharField(max_length=150, blank=True)
+    anulada_fecha = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["fecha_hora"]
+        constraints = [
+            models.UniqueConstraint(fields=["responsiva", "rol"], condition=models.Q(anulada=False), name="una_firma_vigente_por_rol"),
+        ]
+
+    def __str__(self):
+        return f"{self.responsiva.folio} · {self.rol} · {self.nombre_firmante}"

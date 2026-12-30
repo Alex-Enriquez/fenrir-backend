@@ -135,15 +135,26 @@
 
     <table class="firmas-table">
         <tr>
-            <td style="width: 50%;">
+            <td style="width: 50%;{% if firma_entrega %} padding-top: 4px;{% endif %}">
+                {% if firma_entrega %}<div style="height: 56px; text-align: center;"><img src="data:image/png;base64,{{ firma_entrega.imagen }}" style="height: 54px;" /></div>{% endif %}
                 <div class="firma-box">{{ responsiva.quien_entrega }}<br>Nombre completo y firma de quien entrega</div>
             </td>
             <td style="width: 4%;"></td>
-            <td style="width: 46%;">
+            <td style="width: 46%;{% if firma_recibe %} padding-top: 4px;{% endif %}">
+                {% if firma_recibe %}<div style="height: 56px; text-align: center;"><img src="data:image/png;base64,{{ firma_recibe.imagen }}" style="height: 54px;" /></div>{% endif %}
                 <div class="firma-box">{{ responsiva.empleado.nombre_completo }}<br>Nombre completo y firma de enterado de quien recibe</div>
             </td>
         </tr>
     </table>
+
+    {% if firmas %}
+    <div style="font-size: 7pt; color: #555; margin-top: 8px;">
+        Firma(s) dibujada(s) capturada(s) en el sistema Alamex.TI:
+        {% for f in firmas %}{{ f.nombre_firmante }} ({{ f.get_rol_display|lower }}), {{ f.fecha_hora|date:"d/m/Y H:i" }}{% if not forloop.last %}; {% endif %}{% endfor %}.
+        Huella del documento: {{ huella_corta }}.
+        {% if cambio_tras_firma %}<b>ATENCIÓN: los datos de esta responsiva o de sus equipos cambiaron después de la firma.</b>{% endif %}
+    </div>
+    {% endif %}
 
     <table class="tabla-items">
         <thead>

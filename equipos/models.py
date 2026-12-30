@@ -6,6 +6,11 @@ from django.db import models, transaction
 class CategoriaEquipo(models.Model):
     """Laptop, PC de escritorio, Monitor, Impresora, etc."""
     nombre = models.CharField(max_length=100, unique=True)
+    # Qué campos muestra el formulario del equipo (ver equipos/perfiles.py)
+    perfil = models.CharField(
+        "tipo de formulario", max_length=10, default="otro",
+        choices=[("computo", "Computadora"), ("movil", "Celular o tablet"), ("otro", "Otro (monitor, impresora...)")],
+    )
 
     def __str__(self):
         return self.nombre

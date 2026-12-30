@@ -50,7 +50,8 @@ fi
 [ -d "$FRONT" ] || alto "No encuentro el frontend en $FRONT"
 
 paso "4. Compilar la aplicacion web"
-rm -rf deploy/web && mkdir -p deploy/web
+# Se vacía la carpeta SIN borrarla: si se borrara, nginx se quedaría apuntando a la carpeta vieja.
+mkdir -p deploy/web && find deploy/web -mindepth 1 -delete
 $DOCKER run --rm -v "$FRONT":/app -w /app -e VITE_API_URL=/api -e HOME=/tmp -e npm_config_cache=/tmp/.npm -u "$(id -u):$(id -g)" node:22-alpine \
   sh -c "npm ci --no-audit --no-fund && npm run build" || alto "Fallo la compilacion del frontend."
 cp -r "$FRONT/dist/." deploy/web/

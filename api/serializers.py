@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from .seguridad import ReglaDeNegocio, mensaje_password_invalida
 from equipos.models import CategoriaEquipo, ContadorInventario, Equipo, Mantenimiento
+from equipos.perfiles import inferir_perfil
 from empleados.models import Departamento, Empleado
 from licencias.models import TipoLicencia, Licencia
 from asignaciones.models import Asignacion
@@ -15,9 +16,29 @@ class CategoriaEquipoSerializer(serializers.ModelSerializer):
         model = CategoriaEquipo
         fields = "__all__"
 
+    def create(self, validated_data):
+        # Si no se dice qué tipo de formulario es, se deduce del nombre («Laptop», «Celular»...).
+        if "perfil" not in validated_data:
+            validated_data["perfil"] = inferir_perfil(validated_data.get("nombre"))
+        return super().create(validated_data)
+
 
 class EquipoSerializer(serializers.ModelSerializer):
     categoria_nombre = serializers.CharField(source="categoria.nombre", read_only=True)
+    categoria_perfil = serializers.CharField(source="categoria.perfil", read_only=True)
+    # Línea telefónica del equipo (se administra en el Directorio; aquí solo se muestra)
+    linea_telefonica = serializers.SerializerMethodField()
+
+    # Campos que no aplican según el tipo de formulario de la categoría
+    CAMPOS_QUE_NO_APLICAN = {
+        "computo": ("imei",),
+        "movil": ("procesador", "memoria_ram", "disco_tipo"),
+        "otro": ("imei", "procesador", "memoria_ram", "disco_tipo", "disco_capacidad"),
+    }
+    ETIQUETAS_NO_APLICAN = {
+        "imei": "IMEI", "procesador": "Procesador", "memoria_ram": "Memoria RAM",
+        "disco_tipo": "Tipo de disco", "disco_capacidad": "Capacidad de almacenamiento",
+    }
 
     # Serie, inventario e IMEI son opcionales pero únicos cuando traen valor: lo vacío se guarda como NULL
     # (así varios equipos pueden quedar sin serie) y hacia el frontend se sigue mostrando como "".
@@ -62,6 +83,36 @@ class EquipoSerializer(serializers.ModelSerializer):
 
     def validate_imei(self, valor):
         return self._vacio_a_none(valor)
+
+    def get_linea_telefonica(self, obj):
+        lineas = [l for l in obj.lineas_telefonicas.all() if l.activo]
+        if not lineas:
+            return None
+        from .directorio import formatear_numero
+        linea = lineas[0]
+        datos = {"numero": formatear_numero(linea.tipo, linea.numero), "tipo": linea.tipo}
+        peticion = self.context.get("request")
+        if peticion is not None and peticion.user.is_staff and linea.operador:
+            datos["operador"] = linea.operador   # el operador lo ve solo el administrador, igual que en el Directorio
+        return datos
+
+    def validate(self, attrs):
+        """Rechaza datos que no aplican a la categoría. Lo que el equipo ya tenía se conserva: nunca se borra ni se bloquea."""
+        attrs = super().validate(attrs)
+        categoria = attrs.get("categoria") or (self.instance.categoria if self.instance else None)
+        if categoria is None:
+            return attrs
+        errores = {}
+        for campo in self.CAMPOS_QUE_NO_APLICAN.get(categoria.perfil, ()):
+            actual = getattr(self.instance, campo, None) if self.instance else None
+            actual = str(actual).strip() if actual else ""
+            nuevo = attrs[campo] if campo in attrs else actual
+            nuevo = str(nuevo).strip() if nuevo else ""
+            if nuevo and nuevo != actual:
+                errores[campo] = f"«{self.ETIQUETAS_NO_APLICAN[campo]}» no aplica a la categoría «{categoria.nombre}»."
+        if errores:
+            raise serializers.ValidationError(errores)
+        return attrs
 
     def to_representation(self, instance):
         datos = super().to_representation(instance)

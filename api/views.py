@@ -43,7 +43,7 @@ class CategoriaEquipoViewSet(CatalogoViewSetMixin, viewsets.ModelViewSet):
 
 
 class EquipoViewSet(BorradoProtegidoMixin, viewsets.ModelViewSet):
-    queryset = Equipo.objects.all()
+    queryset = Equipo.objects.select_related("categoria").prefetch_related("lineas_telefonicas")
     serializer_class = EquipoSerializer
     verbo_borrado = "aparece en"
     sugerencia_borrado = "Elimina primero esas responsivas; si solo dejó de usarse, márcalo como «De baja»."

@@ -6,7 +6,7 @@ from django.contrib.auth.models import User
 from django.contrib.auth import authenticate
 from django.core.cache import cache
 import re
-from .models import Perfil
+from .models import Perfil, SolicitudAcceso
 from .serializers import PerfilSerializer
 from api.seguridad import mensaje_password_invalida
 
@@ -71,6 +71,7 @@ class RegistroView(APIView):
 
         user = User.objects.create_user(username=correo, email=correo, password=password, is_active=False)
         Perfil.objects.create(user=user, nombre_completo=nombre_completo)
+        SolicitudAcceso.objects.create(user=user, correo=correo, nombre_completo=nombre_completo)
 
         return Response({"mensaje": "Cuenta creada. Un administrador debe aprobarla antes de que puedas entrar."}, status=201)
 

@@ -1,6 +1,7 @@
 from rest_framework import viewsets
 from equipos.models import CategoriaEquipo, Equipo, Mantenimiento, ContadorInventario
 from equipos.fotos import FotoInvalida, procesar_foto
+from perfil.solicitudes import cerrar_pendientes_de
 from empleados.models import Departamento, Empleado
 from licencias.models import TipoLicencia, Licencia
 from asignaciones.models import Asignacion
@@ -305,6 +306,7 @@ class UsuarioSistemaViewSet(viewsets.ModelViewSet):
             return Response({"detail": "No puedes eliminar tu propia cuenta."}, status=409)
         if self._es_ultimo_administrador(usuario):
             return Response({"detail": "Es el único administrador activo: si se elimina, el sistema se queda sin administración."}, status=409)
+        cerrar_pendientes_de(usuario, aprobada=False, admin=request.user)
         return super().destroy(request, *args, **kwargs)
 
     def perform_update(self, serializer):
@@ -316,6 +318,8 @@ class UsuarioSistemaViewSet(viewsets.ModelViewSet):
         if (pierde_rol or se_desactiva) and self._es_ultimo_administrador(usuario):
             raise ReglaDeNegocio("Es el único administrador activo: no se le puede quitar el rol ni desactivar.")
         serializer.save()
+        if serializer.instance.is_active:
+            cerrar_pendientes_de(serializer.instance, aprobada=True, admin=self.request.user)
 
     @action(detail=True, methods=["post"])
     def reset_password(self, request, pk=None):

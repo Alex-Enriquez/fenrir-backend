@@ -36,3 +36,14 @@ carpeta que ya esté en otro equipo.
 1. Instala Fenrir con el instalador (levanta la base vacía).
 2. Copia tus respaldos a la carpeta `respaldos-fenrir`.
 3. `./respaldo/restaurar.sh`
+
+## Fotos de los equipos
+Las fotos no van dentro del respaldo de la base de datos: se guardan aparte, en la misma carpeta, como
+`fotos_FECHA.tar.gz` (mismas reglas: 14 diarios y 8 semanales). Si no hay fotos, no se crea el archivo.
+
+Para restaurar las fotos de un respaldo (en el servidor, desde la carpeta del backend; las fotos actuales se conservan y
+solo se sobrescriben las que coincidan):
+
+    docker run --rm -v fenrir_media:/m -v "$HOME/respaldos-fenrir/diarios":/b:ro alpine tar -xzf /b/fotos_FECHA.tar.gz -C /m
+
+(`fenrir_media` es el volumen de fotos; `docker volume ls` muestra su nombre exacto si el proyecto se llama distinto.)

@@ -36,6 +36,7 @@ services:
     volumes:
       - ./respaldo/respaldar.sh:/respaldar.sh:ro,z
       - ${BACKUP_DIR:-../respaldos-fenrir}:/respaldos:z
+      - media:/media-fotos:ro
     entrypoint: ["/bin/bash", "/respaldar.sh"]
 
   backend:

@@ -44,4 +44,4 @@ def procesar_foto(archivo, equipo_id):
 
     salida = io.BytesIO()
     imagen.save(salida, "JPEG", quality=82, optimize=True)   # no se conservan metadatos (ubicación GPS, etc.)
-    return f"equipos/{equipo_id}_{secrets.token_hex(6)}.jpg", ContentFile(salida.getvalue())
+    return f"{equipo_id}_{secrets.token_hex(6)}.jpg", ContentFile(salida.getvalue())

@@ -12,12 +12,29 @@
 DIR="${RESPALDOS_DIR:-/respaldos}"
 DIARIOS="${RESPALDAR_DIARIOS:-14}"
 SEMANALES="${RESPALDAR_SEMANALES:-8}"
+FOTOS="${FOTOS_DIR:-/media-fotos}"      # fotos de los equipos (volumen de Docker, solo lectura)
 CADA="${RESPALDAR_CADA:-3600}"           # cada cuántos segundos se revisa
 EDAD_MIN="${RESPALDAR_EDAD_MIN:-1440}"   # "reciente" = de hace menos de estos minutos (24 h)
 
 mkdir -p "$DIR/diarios" "$DIR/semanales"
 
 registrar() { echo "[$(date '+%F %T')] $*"; }
+
+# Las fotos no van dentro del dump de la base de datos: se guardan aparte, con la misma fecha en el nombre.
+respaldar_fotos() {
+  local base="$1" fotos tmp
+  [ -d "$FOTOS" ] && [ -n "$(ls -A "$FOTOS" 2>/dev/null)" ] || return 0
+  fotos="$(dirname "$base")/fotos_$(basename "$base" | sed 's/^fenrir_//; s/\.sql\.gz$//').tar.gz"
+  tmp="$fotos.tmp"
+  if tar -czf "$tmp" -C "$FOTOS" . && gzip -t "$tmp"; then
+    mv "$tmp" "$fotos"
+    registrar "fotos respaldadas: $(basename "$fotos") ($(du -h "$fotos" | cut -f1))"
+    if [ "$(date +%u)" = "7" ]; then cp "$fotos" "$DIR/semanales/"; fi
+  else
+    rm -f "$tmp"
+    registrar "AVISO: no se pudieron respaldar las fotos (la base de datos sí quedó respaldada)."
+  fi
+}
 
 hacer_respaldo() {
   local archivo tmp
@@ -30,6 +47,7 @@ hacer_respaldo() {
     mv "$tmp" "$archivo"
     registrar "respaldo creado: $(basename "$archivo") ($(du -h "$archivo" | cut -f1))"
     if [ "$(date +%u)" = "7" ]; then cp "$archivo" "$DIR/semanales/"; fi
+    respaldar_fotos "$archivo"
     return 0
   fi
   rm -f "$tmp"
@@ -40,6 +58,8 @@ hacer_respaldo() {
 limpiar() {
   ls -1t "$DIR"/diarios/fenrir_*.sql.gz 2>/dev/null | tail -n +"$((DIARIOS + 1))" | xargs -r rm -f
   ls -1t "$DIR"/semanales/fenrir_*.sql.gz 2>/dev/null | tail -n +"$((SEMANALES + 1))" | xargs -r rm -f
+  ls -1t "$DIR"/diarios/fotos_*.tar.gz 2>/dev/null | tail -n +"$((DIARIOS + 1))" | xargs -r rm -f
+  ls -1t "$DIR"/semanales/fotos_*.tar.gz 2>/dev/null | tail -n +"$((SEMANALES + 1))" | xargs -r rm -f
 }
 
 hay_reciente() {

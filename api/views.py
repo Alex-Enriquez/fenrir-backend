@@ -50,6 +50,43 @@ class EquipoViewSet(BorradoProtegidoMixin, viewsets.ModelViewSet):
     verbo_borrado = "aparece en"
     sugerencia_borrado = "Elimina primero esas responsivas; si solo dejó de usarse, márcalo como «De baja»."
 
+    @action(detail=True, methods=["get"], url_path="historial")
+    def historial(self, request, pk=None):
+        """Línea de tiempo del equipo: alta, asignaciones/devoluciones, mantenimientos y responsivas (estas últimas, solo administrador)."""
+        equipo = self.get_object()
+        es_admin = request.user.is_staff
+        eventos = [{"tipo": "alta", "fecha": equipo.fecha_registro.date(), "orden": 0, "titulo": "Equipo registrado en el inventario",
+                    "detalle": equipo.numero_inventario or ""}]
+
+        for a in Asignacion.objects.filter(equipo=equipo).select_related("empleado"):
+            eventos.append({"tipo": "asignacion", "fecha": a.fecha_asignacion, "orden": 1,
+                            "titulo": f"Asignado a {a.empleado.nombre_completo}", "detalle": a.observaciones or "",
+                            "autorizado_por": a.autorizado_por})
+            if a.fecha_devolucion:
+                eventos.append({"tipo": "devolucion", "fecha": a.fecha_devolucion, "orden": 2,
+                                "titulo": f"Devuelto por {a.empleado.nombre_completo}", "detalle": ""})
+
+        for m in equipo.mantenimientos.all():
+            e = {"tipo": "mantenimiento", "fecha": m.fecha, "orden": 1, "titulo": "Mantenimiento", "detalle": m.descripcion,
+                 "solucion": m.solucion, "realizado_por": m.realizado_por}
+            if es_admin and m.costo is not None:
+                e["costo"] = str(m.costo)
+            eventos.append(e)
+
+        if es_admin:
+            from responsivas.models import ResponsivaItem
+            for it in ResponsivaItem.objects.filter(equipo=equipo).select_related("responsiva__empleado").prefetch_related("responsiva__firmas"):
+                r = it.responsiva
+                vigentes = [f for f in r.firmas.all() if not f.anulada]
+                estado = "sin firmar" if not vigentes else ("firmada" if len(vigentes) >= 2 else "falta una firma")
+                eventos.append({"tipo": "responsiva", "fecha": r.fecha, "orden": 1, "titulo": f"Responsiva {r.folio}",
+                                "detalle": f"{r.empleado.nombre_completo} · {estado}"})
+
+        eventos.sort(key=lambda e: (e["fecha"], e["orden"]), reverse=True)
+        for e in eventos:
+            e.pop("orden")
+        return Response({"eventos": eventos})
+
     @action(detail=True, methods=["post", "delete"], url_path="foto")
     def foto(self, request, pk=None):
         """POST: sube o reemplaza la fotografía del equipo. DELETE: la quita (solo administrador)."""

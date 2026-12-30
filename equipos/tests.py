@@ -324,3 +324,49 @@ class FotosYResponsable(TestCase):
             self.admin.post("/api/equipos/", {"categoria": self.cat.id, "marca": f"M{i}", "modelo": "x"}, format="json")
         with self.assertNumQueries(3):   # equipos+categoría, líneas, asignaciones (no crece con el número de equipos)
             self.admin.get("/api/equipos/")
+
+
+class HistorialDelEquipo(TestCase):
+    def setUp(self):
+        from datetime import date
+        from asignaciones.models import Asignacion
+        from empleados.models import Departamento, Empleado
+        self.admin, self.tecnico = _cliente(True), _cliente(False)
+        cat = CategoriaEquipo.objects.create(nombre="Laptop")
+        self.eq = Equipo.objects.create(categoria=cat, marca="Dell", modelo="L", numero_serie="S1")
+        dep = Departamento.objects.create(nombre="TI")
+        self.emp = Empleado.objects.create(nombre_completo="Juana Pérez", correo="j@alam.mx", departamento=dep, puesto="X")
+        a = Asignacion.objects.create(empleado=self.emp, equipo=self.eq)
+        Asignacion.objects.filter(pk=a.pk).update(fecha_asignacion=date(2026, 1, 10), fecha_devolucion=date(2026, 3, 1))
+        from equipos.models import Mantenimiento
+        Mantenimiento.objects.create(equipo=self.eq, fecha=date(2026, 2, 5), descripcion="No enciende", solucion="Cambio de fuente", costo="350.00")
+        self.url = f"/api/equipos/{self.eq.id}/historial/"
+
+    def test_linea_de_tiempo_ordenada_de_reciente_a_antiguo(self):
+        ev = self.admin.get(self.url).data["eventos"]
+        tipos = [e["tipo"] for e in ev]
+        self.assertIn("alta", tipos)
+        fechas = [str(e["fecha"]) for e in ev]
+        self.assertEqual(fechas, sorted(fechas, reverse=True))
+        titulos = [e["titulo"] for e in ev]
+        self.assertIn("Asignado a Juana Pérez", titulos)
+        self.assertIn("Devuelto por Juana Pérez", titulos)
+
+    def test_costo_de_mantenimiento_solo_para_administrador(self):
+        adm = [e for e in self.admin.get(self.url).data["eventos"] if e["tipo"] == "mantenimiento"][0]
+        tec = [e for e in self.tecnico.get(self.url).data["eventos"] if e["tipo"] == "mantenimiento"][0]
+        self.assertEqual(adm["costo"], "350.00")
+        self.assertNotIn("costo", tec)
+
+    def test_responsivas_solo_para_administrador(self):
+        r = self.admin.post("/api/responsivas/", {"empleado": self.emp.id, "quien_entrega": "Alexis Acosta", "items": [{"equipo": self.eq.id, "cantidad": 1}]}, format="json")
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertTrue(any(e["tipo"] == "responsiva" for e in self.admin.get(self.url).data["eventos"]))
+        self.assertFalse(any(e["tipo"] == "responsiva" for e in self.tecnico.get(self.url).data["eventos"]))
+
+    def test_equipo_inexistente(self):
+        self.assertEqual(self.admin.get("/api/equipos/99999/historial/").status_code, 404)
+
+    def test_requiere_sesion(self):
+        from rest_framework.test import APIClient
+        self.assertEqual(APIClient().get(self.url).status_code, 401)

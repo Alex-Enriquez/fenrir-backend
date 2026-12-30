@@ -1,3 +1,5 @@
+from django.conf import settings
+from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import path, include
 from rest_framework.authtoken.views import obtain_auth_token
@@ -10,3 +12,7 @@ urlpatterns = [
     path('api/perfil/', MiPerfilView.as_view()),
     path('api/auth/registro/', RegistroView.as_view()),
 ]
+
+# En desarrollo (runserver) Django sirve las fotos; en el servidor las sirve nginx.
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

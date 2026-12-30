@@ -212,3 +212,115 @@ class PerfilesDeCategoria(TestCase):
         cat = self._cat("Laptop").data["id"]
         self._alta(cat)
         self.assertEqual(self.admin.get("/api/equipos/").data[0]["categoria_perfil"], "computo")
+
+
+import io
+import shutil
+import tempfile
+from pathlib import Path
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+from PIL import Image
+
+_MEDIA = tempfile.mkdtemp(prefix="fenrir_media_")
+
+
+def _imagen(formato="PNG", tamano=(2400, 1600), modo="RGB"):
+    buf = io.BytesIO()
+    Image.new(modo, tamano, (200, 30, 30) if modo == "RGB" else (200, 30, 30, 128)).save(buf, formato)
+    return SimpleUploadedFile("foto." + formato.lower(), buf.getvalue(), content_type="image/" + formato.lower())
+
+
+@override_settings(MEDIA_ROOT=_MEDIA)
+class FotosYResponsable(TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(_MEDIA, ignore_errors=True)
+
+    def setUp(self):
+        self.cat = CategoriaEquipo.objects.create(nombre="Laptop")
+        self.admin = _cliente(True)
+        self.tecnico = _cliente(False)
+        self.eq = self.admin.post("/api/equipos/", {"categoria": self.cat.id, "marca": "Dell", "modelo": "L"}, format="json").data
+
+    def _subir(self, archivo, cliente=None):
+        return (cliente or self.tecnico).post(f"/api/equipos/{self.eq['id']}/foto/", {"foto": archivo}, format="multipart")
+
+    def test_subir_foto_la_optimiza_y_devuelve_ruta_relativa(self):
+        r = self._subir(_imagen())
+        self.assertEqual(r.status_code, 200)
+        url = r.data["foto_url"]
+        self.assertTrue(url.startswith("/media/equipos/") and url.endswith(".jpg"), url)
+        archivo = Path(_MEDIA) / url.replace("/media/", "", 1)
+        self.assertTrue(archivo.exists())
+        with Image.open(archivo) as img:
+            self.assertEqual(img.format, "JPEG")
+            self.assertLessEqual(max(img.size), 1200)
+
+    def test_png_con_transparencia_se_acepta(self):
+        self.assertEqual(self._subir(_imagen("PNG", (300, 200), "RGBA")).status_code, 200)
+
+    def test_rechaza_lo_que_no_es_imagen(self):
+        falso = SimpleUploadedFile("foto.jpg", b"esto no es una imagen", content_type="image/jpeg")
+        r = self._subir(falso)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("imagen", r.data["error"])
+
+    def test_rechaza_formatos_no_permitidos(self):
+        r = self._subir(_imagen("GIF", (50, 50)))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("JPG, PNG o WEBP", r.data["error"])
+
+    def test_sin_archivo(self):
+        r = self.tecnico.post(f"/api/equipos/{self.eq['id']}/foto/", {}, format="multipart")
+        self.assertEqual(r.status_code, 400)
+
+    def test_reemplazar_borra_la_foto_anterior(self):
+        a = self._subir(_imagen()).data["foto_url"]
+        b = self._subir(_imagen(tamano=(500, 500))).data["foto_url"]
+        self.assertNotEqual(a, b)
+        self.assertFalse((Path(_MEDIA) / a.replace("/media/", "", 1)).exists())
+        self.assertTrue((Path(_MEDIA) / b.replace("/media/", "", 1)).exists())
+
+    def test_quitar_foto_solo_administrador(self):
+        url = self._subir(_imagen()).data["foto_url"]
+        self.assertEqual(self.tecnico.delete(f"/api/equipos/{self.eq['id']}/foto/").status_code, 403)
+        r = self.admin.delete(f"/api/equipos/{self.eq['id']}/foto/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.data["foto_url"])
+        self.assertFalse((Path(_MEDIA) / url.replace("/media/", "", 1)).exists())
+
+    def test_eliminar_equipo_borra_su_foto(self):
+        url = self._subir(_imagen()).data["foto_url"]
+        self.assertEqual(self.admin.delete(f"/api/equipos/{self.eq['id']}/").status_code, 204)
+        self.assertFalse((Path(_MEDIA) / url.replace("/media/", "", 1)).exists())
+
+    def test_la_foto_no_se_cambia_por_el_endpoint_normal(self):
+        r = self.admin.patch(f"/api/equipos/{self.eq['id']}/", {"imagen": "equipos/otra.jpg", "marca": "HP"}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.data["foto_url"])
+
+    def test_sin_foto_devuelve_none(self):
+        self.assertIsNone(self.admin.get(f"/api/equipos/{self.eq['id']}/").data["foto_url"])
+
+    def test_responsable_sale_de_las_asignaciones_reales(self):
+        from asignaciones.models import Asignacion
+        from empleados.models import Departamento, Empleado
+        self.assertIsNone(self.admin.get(f"/api/equipos/{self.eq['id']}/").data["responsable"])
+        dep = Departamento.objects.create(nombre="Ventas")
+        emp = Empleado.objects.create(nombre_completo="Juana Pérez", correo="juana@ejemplo.mx", departamento=dep, puesto="Ejecutiva")
+        asig = Asignacion.objects.create(empleado=emp, equipo_id=self.eq["id"])
+        d = self.admin.get(f"/api/equipos/{self.eq['id']}/").data
+        self.assertEqual((d["responsable"], d["responsable_id"], d["estado"]), ("Juana Pérez", emp.id, "asignado"))
+        asig.fecha_devolucion = asig.fecha_asignacion
+        asig.save()
+        d = self.admin.get(f"/api/equipos/{self.eq['id']}/").data
+        self.assertEqual((d["responsable"], d["estado"]), (None, "disponible"))
+
+    def test_la_lista_no_hace_una_consulta_por_equipo(self):
+        for i in range(8):
+            self.admin.post("/api/equipos/", {"categoria": self.cat.id, "marca": f"M{i}", "modelo": "x"}, format="json")
+        with self.assertNumQueries(3):   # equipos+categoría, líneas, asignaciones (no crece con el número de equipos)
+            self.admin.get("/api/equipos/")

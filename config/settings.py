@@ -111,6 +111,9 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = 'static/'
+# Fotografías de los equipos (en el servidor van en un volumen de Docker)
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STORAGES = {
     'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},

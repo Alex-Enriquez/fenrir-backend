@@ -28,6 +28,10 @@ class EquipoSerializer(serializers.ModelSerializer):
     categoria_perfil = serializers.CharField(source="categoria.perfil", read_only=True)
     # Línea telefónica del equipo (se administra en el Directorio; aquí solo se muestra)
     linea_telefonica = serializers.SerializerMethodField()
+    # Quién lo tiene hoy: se calcula de las asignaciones activas (no se guarda aparte, así nunca queda desactualizado)
+    responsable = serializers.SerializerMethodField()
+    responsable_id = serializers.SerializerMethodField()
+    foto_url = serializers.SerializerMethodField()
 
     # Campos que no aplican según el tipo de formulario de la categoría
     CAMPOS_QUE_NO_APLICAN = {
@@ -48,7 +52,7 @@ class EquipoSerializer(serializers.ModelSerializer):
         model = Equipo
         fields = "__all__"
         # La unicidad del número de inventario se revisa abajo (con mensaje en español y regla de administrador).
-        extra_kwargs = {"numero_inventario": {"validators": []}}
+        extra_kwargs = {"numero_inventario": {"validators": []}, "imagen": {"read_only": True}}
 
     @staticmethod
     def _vacio_a_none(valor):
@@ -83,6 +87,25 @@ class EquipoSerializer(serializers.ModelSerializer):
 
     def validate_imei(self, valor):
         return self._vacio_a_none(valor)
+
+    @staticmethod
+    def _asignacion_activa(obj):
+        # se usa .all() (no .filter) para aprovechar el prefetch de la vista y no hacer una consulta por equipo
+        for a in obj.asignaciones.all():
+            if a.fecha_devolucion is None:
+                return a
+        return None
+
+    def get_responsable(self, obj):
+        a = self._asignacion_activa(obj)
+        return a.empleado.nombre_completo if a else None
+
+    def get_responsable_id(self, obj):
+        a = self._asignacion_activa(obj)
+        return a.empleado_id if a else None
+
+    def get_foto_url(self, obj):
+        return obj.imagen.url if obj.imagen else None   # ruta relativa (/media/...): funciona detrás de nginx o del túnel
 
     def get_linea_telefonica(self, obj):
         lineas = [l for l in obj.lineas_telefonicas.all() if l.activo]

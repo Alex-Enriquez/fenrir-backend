@@ -1,6 +1,8 @@
 import re
 
 from django.db import models, transaction
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 
 
 class CategoriaEquipo(models.Model):
@@ -145,3 +147,10 @@ class ContadorInventario(models.Model):
             n += 1
             if not Equipo.objects.filter(numero_inventario=cls.formato(n)).exists():
                 return cls.formato(n)
+
+
+@receiver(post_delete, sender=Equipo)
+def borrar_foto_al_eliminar(sender, instance, **kwargs):
+    """Al eliminar un equipo se borra también su fotografía del disco."""
+    if instance.imagen:
+        instance.imagen.delete(save=False)

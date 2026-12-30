@@ -1,5 +1,6 @@
 from rest_framework import viewsets
 from equipos.models import CategoriaEquipo, Equipo, Mantenimiento, ContadorInventario
+from equipos.fotos import FotoInvalida, procesar_foto
 from empleados.models import Departamento, Empleado
 from licencias.models import TipoLicencia, Licencia
 from asignaciones.models import Asignacion
@@ -43,10 +44,34 @@ class CategoriaEquipoViewSet(CatalogoViewSetMixin, viewsets.ModelViewSet):
 
 
 class EquipoViewSet(BorradoProtegidoMixin, viewsets.ModelViewSet):
-    queryset = Equipo.objects.select_related("categoria").prefetch_related("lineas_telefonicas")
+    queryset = Equipo.objects.select_related("categoria").prefetch_related("lineas_telefonicas", "asignaciones__empleado")
     serializer_class = EquipoSerializer
     verbo_borrado = "aparece en"
     sugerencia_borrado = "Elimina primero esas responsivas; si solo dejó de usarse, márcalo como «De baja»."
+
+    @action(detail=True, methods=["post", "delete"], url_path="foto")
+    def foto(self, request, pk=None):
+        """POST: sube o reemplaza la fotografía del equipo. DELETE: la quita (solo administrador)."""
+        equipo = self.get_object()
+        if request.method == "DELETE":
+            if not request.user.is_staff:
+                return Response({"error": "Solo un administrador puede quitar la fotografía."}, status=403)
+            if equipo.imagen:
+                equipo.imagen.delete(save=True)
+            return Response(self.get_serializer(self.get_object()).data)
+
+        archivo = request.FILES.get("foto")
+        if not archivo:
+            return Response({"error": "No se recibió ninguna foto."}, status=400)
+        try:
+            nombre, contenido = procesar_foto(archivo, equipo.pk)
+        except FotoInvalida as e:
+            return Response({"error": str(e)}, status=400)
+        anterior = equipo.imagen.name if equipo.imagen else None
+        equipo.imagen.save(nombre, contenido, save=True)
+        if anterior and anterior != equipo.imagen.name:
+            equipo.imagen.storage.delete(anterior)   # la foto reemplazada se borra del disco
+        return Response(self.get_serializer(self.get_object()).data)
 
     @action(detail=False, methods=["get"], url_path="siguiente-inventario")
     def siguiente_inventario(self, request):

@@ -9,3 +9,4 @@ respaldos-fenrir/
 *.sql.gz
 staticfiles/
 deploy/web/
+media/

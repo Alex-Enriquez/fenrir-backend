@@ -32,7 +32,7 @@ from .serializers import (
 )
 
 
-from .catalogos import CatalogoViewSetMixin
+from .catalogos import CatalogoViewSetMixin, SoloAdminEscribe
 from .seguridad import ReglaDeNegocio, mensaje_password_invalida
 from .borrado import BorradoProtegidoMixin
 
@@ -45,6 +45,7 @@ class CategoriaEquipoViewSet(CatalogoViewSetMixin, viewsets.ModelViewSet):
 
 
 class EquipoViewSet(BorradoProtegidoMixin, viewsets.ModelViewSet):
+    permission_classes = [SoloAdminEscribe]     # todos pueden consultar; solo un administrador registra, cambia o elimina
     queryset = Equipo.objects.select_related("categoria").prefetch_related("lineas_telefonicas", "asignaciones__empleado")
     serializer_class = EquipoSerializer
     verbo_borrado = "aparece en"
@@ -215,6 +216,7 @@ class EquipoViewSet(BorradoProtegidoMixin, viewsets.ModelViewSet):
 
 
 class MantenimientoViewSet(viewsets.ModelViewSet):
+    permission_classes = [SoloAdminEscribe]     # todos pueden consultar; solo un administrador registra, cambia o elimina
     queryset = Mantenimiento.objects.all()
     serializer_class = MantenimientoSerializer
 
@@ -271,6 +273,7 @@ class TipoLicenciaViewSet(CatalogoViewSetMixin, viewsets.ModelViewSet):
 
 
 class LicenciaViewSet(viewsets.ModelViewSet):
+    permission_classes = [SoloAdminEscribe]     # todos pueden consultar; solo un administrador registra, cambia o elimina
     queryset = Licencia.objects.all()
     serializer_class = LicenciaSerializer
 
@@ -291,6 +294,7 @@ class LicenciaViewSet(viewsets.ModelViewSet):
 
 
 class AsignacionViewSet(viewsets.ModelViewSet):
+    permission_classes = [SoloAdminEscribe]     # todos pueden consultar; solo un administrador registra, cambia o elimina
     queryset = Asignacion.objects.all()
     serializer_class = AsignacionSerializer
 

@@ -60,6 +60,8 @@ ok "Aplicacion compilada"
 paso "5. Levantar servicios"
 mkdir -p "$(grep -E '^BACKUP_DIR=' .env | cut -d= -f2- | sed "s|^\.\./|$BACK/../|")" 2>/dev/null || true
 $COMPOSE up -d --build
+# nginx guarda la direccion del backend al arrancar; si el backend se recrea, hay que reiniciarlo para evitar el 502.
+$COMPOSE restart web
 ok "Contenedores arriba"
 
 paso "6. Verificar"

@@ -48,13 +48,11 @@ class NumeroInventarioAutomatico(TestCase):
         self.assertEqual(self.admin.post("/api/equipos/", {"marca": "x"}, format="json").status_code, 400)
         self.assertEqual(self._alta(self.admin).data["numero_inventario"], "ALX-TI-0001")
 
-    def test_tecnico_no_puede_escribir_numero_a_mano(self):
+    def test_tecnico_no_puede_dar_de_alta(self):
         r = self._alta(self.tecnico, numero_inventario="ALX-TI-0099")
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("administrador", str(r.data["numero_inventario"]))
-
-    def test_tecnico_puede_dar_de_alta_sin_numero(self):
-        self.assertEqual(self._alta(self.tecnico).data["numero_inventario"], "ALX-TI-0001")
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("administrador", r.data["detail"])
+        self.assertEqual(self._alta(self.tecnico).status_code, 403)
 
     def test_admin_numero_manual_y_repetido(self):
         self.assertEqual(self._alta(self.admin, numero_inventario="ESP-EXTRA-1").status_code, 201)
@@ -70,16 +68,17 @@ class NumeroInventarioAutomatico(TestCase):
         Equipo.objects.create(categoria=self.cat, marca="HP", modelo="x", numero_inventario="ALX-PER-0001")
         self.assertEqual(self._alta(self.admin).data["numero_inventario"], "ALX-TI-0001")
 
-    def test_editar_no_cambia_el_numero_ni_estorba_al_tecnico(self):
+    def test_editar_no_cambia_el_numero(self):
         eq = self._alta(self.admin).data
-        r = self.tecnico.patch(f"/api/equipos/{eq['id']}/", {"marca": "Lenovo", "numero_inventario": eq["numero_inventario"]}, format="json")
+        r = self.admin.patch(f"/api/equipos/{eq['id']}/", {"marca": "Lenovo", "numero_inventario": eq["numero_inventario"]}, format="json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["numero_inventario"], "ALX-TI-0001")
 
     def test_tecnico_no_cambia_el_numero_de_uno_existente(self):
         eq = self._alta(self.admin).data
         r = self.tecnico.patch(f"/api/equipos/{eq['id']}/", {"numero_inventario": "OTRO-1"}, format="json")
-        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.admin.get(f"/api/equipos/{eq['id']}/").data["numero_inventario"], "ALX-TI-0001")
 
     def test_equipos_viejos_sin_numero_se_quedan_igual(self):
         viejo = Equipo.objects.create(categoria=self.cat, marca="HP", modelo="x", numero_inventario="X-1")
@@ -178,7 +177,7 @@ class PerfilesDeCategoria(TestCase):
         viejo = Equipo.objects.create(
             categoria_id=cat, marca="HP", modelo="Z", procesador="Intel raro", memoria_ram="4GB", imei="111111111111111",
         )
-        r = self.tecnico.patch(f"/api/equipos/{viejo.id}/", {"marca": "HP2", "procesador": "Intel raro"}, format="json")
+        r = self.admin.patch(f"/api/equipos/{viejo.id}/", {"marca": "HP2", "procesador": "Intel raro"}, format="json")
         self.assertEqual(r.status_code, 200)
         viejo.refresh_from_db()
         self.assertEqual((viejo.procesador, viejo.memoria_ram, viejo.imei), ("Intel raro", "4GB", "111111111111111"))
@@ -246,7 +245,7 @@ class FotosYResponsable(TestCase):
         self.eq = self.admin.post("/api/equipos/", {"categoria": self.cat.id, "marca": "Dell", "modelo": "L"}, format="json").data
 
     def _subir(self, archivo, cliente=None):
-        return (cliente or self.tecnico).post(f"/api/equipos/{self.eq['id']}/foto/", {"foto": archivo}, format="multipart")
+        return (cliente or self.admin).post(f"/api/equipos/{self.eq['id']}/foto/", {"foto": archivo}, format="multipart")
 
     def test_subir_foto_la_optimiza_y_devuelve_ruta_relativa(self):
         r = self._subir(_imagen())
@@ -274,7 +273,7 @@ class FotosYResponsable(TestCase):
         self.assertIn("JPG, PNG o WEBP", r.data["error"])
 
     def test_sin_archivo(self):
-        r = self.tecnico.post(f"/api/equipos/{self.eq['id']}/foto/", {}, format="multipart")
+        r = self.admin.post(f"/api/equipos/{self.eq['id']}/foto/", {}, format="multipart")
         self.assertEqual(r.status_code, 400)
 
     def test_reemplazar_borra_la_foto_anterior(self):
@@ -370,3 +369,33 @@ class HistorialDelEquipo(TestCase):
     def test_requiere_sesion(self):
         from rest_framework.test import APIClient
         self.assertEqual(APIClient().get(self.url).status_code, 401)
+
+
+class SoloAdministradoresEscriben(TestCase):
+    """Consultar: cualquiera con sesión. Registrar, cambiar o eliminar: solo administradores (equipos, mantenimientos, licencias, asignaciones)."""
+
+    RUTAS = ["equipos", "mantenimientos", "licencias", "asignaciones"]
+
+    def setUp(self):
+        self.admin, self.tecnico = _cliente(True), _cliente(False)
+
+    def test_todos_pueden_consultar(self):
+        for r in self.RUTAS:
+            self.assertEqual(self.tecnico.get(f"/api/{r}/").status_code, 200, r)
+
+    def test_un_tecnico_no_puede_escribir(self):
+        for r in self.RUTAS:
+            for metodo, url in (("post", f"/api/{r}/"), ("patch", f"/api/{r}/1/"), ("put", f"/api/{r}/1/"), ("delete", f"/api/{r}/1/")):
+                resp = getattr(self.tecnico, metodo)(url, {}, format="json")
+                self.assertEqual(resp.status_code, 403, f"{metodo} {url}")
+                self.assertEqual(resp.data["detail"], "Solo un administrador puede hacer este cambio.")
+
+    def test_un_tecnico_no_puede_importar_ni_subir_fotos(self):
+        self.assertEqual(self.tecnico.post("/api/equipos/importar/", {}, format="multipart").status_code, 403)
+        self.assertEqual(self.tecnico.post("/api/equipos/1/foto/", {}, format="multipart").status_code, 403)
+
+    def test_el_administrador_si_puede(self):
+        cat = CategoriaEquipo.objects.create(nombre="Laptop")
+        r = self.admin.post("/api/equipos/", {"categoria": cat.id, "marca": "Dell", "modelo": "L"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(self.admin.patch(f"/api/equipos/{r.data['id']}/", {"marca": "HP"}, format="json").status_code, 200)

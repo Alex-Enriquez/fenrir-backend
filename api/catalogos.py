@@ -7,6 +7,7 @@ from rest_framework.response import Response
 
 class SoloAdminEscribe(BasePermission):
     """Cualquier usuario con sesión puede LEER; solo el administrador puede crear, cambiar o eliminar."""
+    message = "Solo un administrador puede hacer este cambio."
 
     def has_permission(self, request, view):
         usuario = request.user
